@@ -93,32 +93,102 @@ def 분석하고_출력하기(남김, 설정):
         print("전체 평균: 분석할 행이 없습니다")
 
 
-def 찾기(남김, 찾을_분류):
-    """분류 이름 하나로 그 분류만 요약해 사전으로 돌려준다. 없는 분류면 None."""
-    찾을_분류 = 찾을_분류.strip()
-    값들 = [값 for 날짜, 분류, 값 in 남김 if 분류 == 찾을_분류]
-    if not 값들:
-        return None
-    환불 = [값 for 값 in 값들 if 값 < 0]
-    return {"분류": 찾을_분류, "합계": sum(값들), "건수": len(값들),
-            "최댓값": max(값들), "환불 건수": len(환불), "환불액": sum(환불)}
+def 찾기(남김, 검색어):
+    """분류 이름에 검색어가 들어간 행만 골라 돌려준다."""
+    return [(날짜, 분류, 값) for 날짜, 분류, 값 in 남김 if 검색어 in 분류]
 
 
-def 찾기_출력(남김, 찾을_분류, 설정):
-    """찾기() 결과를 화면에 찍는다. 없는 분류면 있는 분류 목록을 알려 준다."""
+def 찾기_출력(남김, 검색어, 설정):
+    """검색어로 찾은 분류만 건수 · 합계 · 최댓값 · 평균으로 요약해 찍는다."""
     단위 = 설정["단위"]
-    결과 = 찾기(남김, 찾을_분류)
+    찾은 = 찾기(남김, 검색어)
+
     print()
-    if 결과 is None:
-        분류들 = sorted(set(분류 for 날짜, 분류, 값 in 남김))
-        print("'%s' 분류는 없습니다. 있는 분류: %s" % (찾을_분류.strip(), " · ".join(분류들)))
+    print("[찾기: %s]" % 검색어)
+    if not 찾은:
+        모든_분류 = sorted(set(분류 for 날짜, 분류, 값 in 남김))
+        print("  '%s' 가 들어간 분류가 없습니다. (있는 분류: %s)"
+              % (검색어, " · ".join(모든_분류)))
         return
-    print("[%s 찾기]" % 결과["분류"])
-    print("  합계     %12s %s" % (format(결과["합계"], ","), 단위))
-    print("  건수     %12s 건" % format(결과["건수"], ","))
-    print("  최댓값   %12s %s" % (format(결과["최댓값"], ","), 단위))
-    print("  환불     %12s 건 (%s %s)" % (
-        format(결과["환불 건수"], ","), format(결과["환불액"], ","), 단위))
+
+    합계, 건수, 최대 = 분류별_집계(찾은)
+    for 분류 in sorted(합계, key=lambda k: -합계[k]):
+        print("  %s" % 분류)
+        print("    건수   %10s 건" % format(건수[분류], ","))
+        if 설정.get("음수허용", False):
+            음수 = [값 for 날짜, 분, 값 in 찾은 if 분 == 분류 and 값 < 0]
+            print("    %s   %10s 건  (%s %s)" % (
+                설정["음수뜻"], len(음수), format(sum(음수), ","), 단위))
+        print("    합계   %10s %s" % (format(합계[분류], ","), 단위))
+        print("    최댓값 %10s %s" % (format(최대[분류], ","), 단위))
+        print("    평균   %10s %s" % (format(합계[분류] / 건수[분류], ",.1f"), 단위))
+
+
+def 화면_띄우기(남김, 버림, 설정):
+    """요약을 작은 창(Tkinter)에 띄운다. 찾기 칸에 분류를 넣으면 그 분류만 보인다."""
+    import tkinter as tk
+    from tkinter import ttk
+
+    단위 = 설정["단위"]
+    창 = tk.Tk()
+    창.title("%s 분석" % 설정["이름"])
+
+    # 맨 위: 행 수 요약
+    요약 = "분석 %d행 · 버림 %d행" % (len(남김), sum(버림.values()))
+    if 설정.get("음수허용", False):
+        음수 = [값 for 날짜, 분류, 값 in 남김 if 값 < 0]
+        요약 += " · %s %d건 (%s %s)" % (
+            설정["음수뜻"], len(음수), format(sum(음수), ","), 단위)
+    tk.Label(창, text=요약).pack(padx=10, pady=(10, 5))
+
+    # 가운데: 찾기 칸과 버튼
+    찾기줄 = tk.Frame(창)
+    찾기줄.pack(padx=10, pady=5, fill="x")
+    tk.Label(찾기줄, text="분류 찾기").pack(side="left")
+    검색칸 = tk.Entry(찾기줄)
+    검색칸.pack(side="left", fill="x", expand=True, padx=5)
+
+    # 아래: 분류별 표와 평균
+    열들 = ("분류", "건수", "합계", "최댓값")
+    표 = ttk.Treeview(창, columns=열들, show="headings", height=8)
+    for 열 in 열들:
+        표.heading(열, text=열)
+        표.column(열, anchor="e", width=120)
+    표.column("분류", anchor="w", width=90)
+    표.pack(padx=10, pady=5)
+    평균글 = tk.Label(창, text="")
+    평균글.pack(padx=10, pady=(0, 10))
+
+    def 표_채우기(행들):
+        """행 목록으로 표와 평균을 새로 그린다."""
+        for 칸 in 표.get_children():
+            표.delete(칸)
+        합계, 건수, 최대 = 분류별_집계(행들)
+        for 분류 in sorted(합계, key=lambda k: -합계[k]):
+            표.insert("", "end", values=(
+                분류,
+                "%s 건" % format(건수[분류], ","),
+                "%s %s" % (format(합계[분류], ","), 단위),
+                "%s %s" % (format(최대[분류], ","), 단위)))
+        if 행들:
+            평균 = sum(값 for 날짜, 분류, 값 in 행들) / len(행들)
+            평균글.config(text="평균: %s %s" % (format(평균, ",.1f"), 단위))
+        else:
+            평균글.config(text="'%s' 가 들어간 분류가 없습니다" % 검색칸.get().strip())
+
+    def 찾기_누름(event=None):
+        표_채우기(찾기(남김, 검색칸.get().strip()))
+
+    def 전체_누름():
+        검색칸.delete(0, "end")
+        표_채우기(남김)
+
+    tk.Button(찾기줄, text="찾기", command=찾기_누름).pack(side="left")
+    tk.Button(찾기줄, text="전체", command=전체_누름).pack(side="left", padx=(5, 0))
+    검색칸.bind("<Return>", 찾기_누름)       # 엔터를 눌러도 찾는다
+
+    표_채우기(남김)
+    창.mainloop()
 
 
 def main():
@@ -138,8 +208,11 @@ def main():
         print("%s 행 수: %d  (합계에서 뺍니다, 총 %s %s)" % (
             설정["음수뜻"], len(음수_행), format(sum(음수_행), ","), 설정["단위"])) 
 
-    # py main.py 쇼핑  처럼 분류 이름을 주면 그 분류만 요약한다
-    if len(sys.argv) > 1:
+    # py main.py --화면  : 작은 창에 요약을 띄운다
+    # py main.py 쇼핑    : 그 분류만 요약한다
+    if len(sys.argv) > 1 and sys.argv[1] == "--화면":
+        화면_띄우기(남김, 버림, 설정)
+    elif len(sys.argv) > 1:
         찾기_출력(남김, sys.argv[1], 설정)
     else:
         분석하고_출력하기(남김, 설정)
